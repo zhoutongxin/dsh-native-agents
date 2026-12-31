@@ -1,0 +1,3 @@
+- insert:
+    - id: native-agents
+      name: dsh-native-agents
