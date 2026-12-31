@@ -114,6 +114,8 @@ export async function* connect(path, args, env, protocol) {
     emit: (text, activity = false) => {
       if (!closed && text) {
         if (!activity) env.report('output')
+        else if (text.kind === 'tool' && !text.parent && text.id)
+          env.record?.('toolTiming', { id: text.id, status: text.status })
         chunks.push(text)
         wake()
       }

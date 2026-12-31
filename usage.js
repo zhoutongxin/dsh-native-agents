@@ -302,13 +302,28 @@ export function meter(env, previous = {}) {
     delete stats.window
   }
   const start = Date.now()
-  let delta
+  // Keep identifiers in memory only. Count overlapping tool intervals once.
+  const runningTools = new Set()
+  let delta, firstOutput, toolsStarted
+  let toolMs = 0
   ongoing.set(env.sessionId, {
     provider: env.provider,
     stats,
     preview: { rows: [], count: 0 },
   })
   env.record = (type, v) => {
+    if (type === 'output') firstOutput ??= Date.now()
+    if (type === 'toolTiming') {
+      if (
+        /completed|failed|cancel|error|success|background/i.test(v.status || '')
+      ) {
+        if (runningTools.delete(v.id) && !runningTools.size)
+          toolMs += Math.max(0, Date.now() - toolsStarted)
+      } else {
+        if (!runningTools.size) toolsStarted = Date.now()
+        runningTools.add(v.id)
+      }
+    }
     if (type === 'question')
       progress(env.sessionId, env.provider, { question: !!v })
     if (type === 'steering') stats.steering = v
@@ -352,7 +367,16 @@ export function meter(env, previous = {}) {
         }
         stats.turns = (stats.turns || 0) + 1
         stats.tools ??= 0
-        const ms = Date.now() - start
+        const end = Date.now()
+        const ms = Math.max(0, end - start)
+        stats.elapsedMs = (stats.elapsedMs || 0) + ms
+        if (runningTools.size) toolMs += Math.max(0, end - toolsStarted)
+        stats.toolMs = (stats.toolMs || 0) + toolMs
+        if (firstOutput != null) {
+          stats.firstMs =
+            (stats.firstMs || 0) + Math.max(0, firstOutput - start)
+          stats.firstCount = (stats.firstCount || 0) + 1
+        }
         stats.speed =
           delta > 0 && ms > 0 ? Math.round((1000 * delta) / ms) : undefined
       }
@@ -383,7 +407,15 @@ export function readings(sessionId, provider, binding) {
   const anchor = active ? live.preview.agentAnchor : stats.agentAnchor
   if (anchor) result.agentAnchor = anchor
   if (stats.steering) result.steering = stats.steering
-  for (const k of ['turns', 'tools', 'speed'])
+  for (const k of [
+    'turns',
+    'tools',
+    'speed',
+    'elapsedMs',
+    'toolMs',
+    'firstMs',
+    'firstCount',
+  ])
     if (count(stats[k])) result[k] = stats[k]
   if (valid(u)) Object.assign(result, sum(null, u))
   if (validContext(c)) Object.assign(result, { used: c.used, window: c.window })

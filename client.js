@@ -95,7 +95,7 @@ window.__ModuleLoader__.load({
     const compact = (n) =>
       new Intl.NumberFormat('en', {
         notation: 'compact',
-        maximumSignificantDigits: 3,
+        maximumFractionDigits: 1,
       }).format(n)
     // Locate the process block on the same assistant step. No secondary
     // transcript cache, HTML injection, or execution of CLI tools in DSH.
@@ -1057,18 +1057,310 @@ window.__ModuleLoader__.load({
         },
       })
     }
+    const popupStyles = `
+    .na-popup{position:fixed;inset:auto;margin:0;position-anchor:none;
+      left:clamp(12px,var(--pill-left),100vw - var(--width) - 12px);bottom:calc(100dvh - var(--pill-top) + 8px);
+      --width:300px;width:min(var(--width),100vw - 24px);box-sizing:border-box;padding:16px;
+      max-height:calc(var(--pill-top) - 8px - max(12px,var(--dsh-frame-overlay-top,12px)));overflow:auto;border:none;border-radius:var(--dsw-radius-lg,12px);
+      background:var(--dsw-specific-menu,#fff);backdrop-filter:var(--dsw-menu-backdrop-filter,none);
+      --dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent,0 3px 20px #10182822);
+      color:var(--dsw-alias-label-secondary,#626872);font-size:12px;line-height:18px;white-space:normal}
+    `
+    const dockStyles =
+      popupStyles +
+      `
+    [data-composer-dock]:has([data-native-meter]) :is([data-composer-stat="activity"],[data-composer-stat="usage"],span[style*="--dsh-context-"]){display:none!important}
+    [data-native-meter] .na-pill{display:inline-flex;align-items:center;gap:6px;min-width:30px;padding:1px 8px;border:none;
+      border-radius:var(--dsw-radius-sm,6px);background:transparent;font:inherit;font-variant-numeric:tabular-nums;
+      color:var(--dsw-alias-label-tertiary,#858c97);white-space:nowrap;cursor:pointer}
+    .na-pill svg{flex:none;width:14px;height:14px}
+    .na-pill>span{overflow:hidden;text-overflow:ellipsis}
+    [data-native-meter] .na-pill:hover,[data-native-meter] .na-pill[aria-expanded=true]{
+      background:var(--dsw-alias-interactive-bg-hover,#8892a516);color:var(--dsw-alias-label-secondary,#626872)}
+    .na-panel[data-kind=context]{--width:264px;padding:12px;line-height:20px}
+    .na-panel header,.na-panel dl{display:grid;grid-template-columns:1fr auto;gap:6px;margin:0}
+    .na-panel header,.na-panel dd{margin:0;color:var(--dsw-alias-label-primary,#222);font-weight:500}
+    .na-panel dd{text-align:right}
+    .na-panel dl{margin-top:12px}
+    .na-panel dt{display:flex;align-items:center;gap:6px}
+    .na-panel i{width:8px;height:8px;border-radius:2px}
+    .na-panel small{display:block;margin-top:8px;font:inherit;color:var(--dsw-alias-label-tertiary,#858c97)}
+    .na-panel .na-track{height:4px;margin:10px 0;border-radius:2px;overflow:hidden;background:var(--dsw-alias-border-l2,#8892a52a)}
+    `
+    function useDockPopover() {
+      const button = React.useRef(null)
+      const panel = React.useRef(null)
+      React.useLayoutEffect(() => {
+        const trigger = button.current,
+          popup = panel.current
+        // Keep native dismissal, but don't rely on Electron resolving an implicit anchor.
+        trigger.popoverTargetElement = popup
+        let frame, lastLeft, lastTop
+        const position = () => {
+          const { left, top } = trigger.getBoundingClientRect()
+          if (left !== lastLeft || top !== lastTop) {
+            popup.style.setProperty('--pill-left', left + 'px')
+            popup.style.setProperty('--pill-top', top + 'px')
+            lastLeft = left
+            lastTop = top
+          }
+          // Sidebars and live token counts can move the pill without a window resize.
+          frame = requestAnimationFrame(position)
+        }
+        const sync = (event) => {
+          cancelAnimationFrame(frame)
+          const opening = event.newState === 'open'
+          trigger.setAttribute('aria-expanded', String(opening))
+          if (opening) position()
+        }
+        popup.addEventListener('beforetoggle', sync)
+        return () => {
+          popup.removeEventListener('beforetoggle', sync)
+          cancelAnimationFrame(frame)
+        }
+      }, [])
+      return { button, panel }
+    }
+    function StatPill({
+      kind,
+      icon,
+      label,
+      title,
+      value,
+      rows,
+      note,
+      ratio,
+      hint,
+    }) {
+      const { button, panel } = useDockPopover()
+      return h(
+        React.Fragment,
+        null,
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'na-pill',
+            ref: button,
+            title: hint || title,
+            'aria-label': title + ' ' + label,
+            'aria-haspopup': 'dialog',
+            'aria-expanded': false,
+            style: kind === 'context' ? { flex: 'none' } : undefined,
+          },
+          icon,
+          h('span', null, label),
+        ),
+        h(
+          'div',
+          {
+            popover: 'auto',
+            ref: panel,
+            role: 'dialog',
+            'aria-label': title,
+            className: 'na-popup na-panel',
+            'data-kind': kind,
+          },
+          h('header', null, h('span', null, title), h('span', null, value)),
+          ratio != null &&
+            h(
+              'div',
+              { className: 'na-track' },
+              h('div', {
+                style: {
+                  height: '100%',
+                  background: 'var(--dsw-alias-accent-primary,#5296eb)',
+                  width: Math.min(100, ratio * 100) + '%',
+                },
+              }),
+            ),
+          rows.length > 0 &&
+            h(
+              'dl',
+              null,
+              rows.map(([key, text, color]) =>
+                h(
+                  React.Fragment,
+                  { key },
+                  h(
+                    'dt',
+                    null,
+                    color && h('i', { style: { background: color } }),
+                    key,
+                  ),
+                  h('dd', null, text),
+                ),
+              ),
+            ),
+          note && h('small', null, note),
+        ),
+      )
+    }
+    function NativeStats({ provider, x }) {
+      const { used, window: capacity, input, output, cached, written = 0 } = x
+      const known =
+        Number.isFinite(used) &&
+        used >= 0 &&
+        Number.isFinite(capacity) &&
+        capacity > 0
+      const ratio = known ? used / capacity : null
+      const percent = known ? Math.min(100, Math.round(ratio * 100)) + '%' : '—'
+      const estimated = provider === 'native-claude'
+      const unavailable = x.error
+        ? '统计暂不可用'
+        : x.loading
+          ? '读取中…'
+          : 'CLI 尚未上报'
+      const exact = (n) => n.toLocaleString('zh-CN') + ' tok'
+      const total = input == null || output == null ? null : input + output
+      const hit =
+        cached != null && input > 0
+          ? Number(((100 * cached) / input).toFixed(1)) + '%'
+          : null
+      const counts = [
+        x.turns != null && x.turns + ' 轮',
+        x.tools != null && x.tools + ' 次工具调用',
+      ]
+        .filter(Boolean)
+        .join(' ')
+      const speed = x.speed != null ? '≈ ' + x.speed + ' tok/s' : null
+      const svg = (...children) =>
+        h(
+          'svg',
+          {
+            viewBox: '0 0 14 14',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeLinecap: 'round',
+            'aria-hidden': true,
+          },
+          ...children,
+        )
+      const path = (d) => h('path', { d })
+      const activity = [],
+        usage = []
+      if (x.turns != null) activity.push(['已完成轮次', x.turns])
+      if (x.tools != null) activity.push(['工具调用', x.tools])
+      const duration = (ms) =>
+        ms < 1000
+          ? Math.round(ms) + '毫秒'
+          : (ms >= 60000 ? Math.floor(ms / 60000) + '分' : '') +
+            Math.floor((ms % 60000) / 100) / 10 +
+            '秒'
+      if (x.elapsedMs != null)
+        activity.push(['累计用时', duration(x.elapsedMs)])
+      if (x.toolMs > 0) activity.push(['工具调用用时', duration(x.toolMs)])
+      if (x.firstCount > 0)
+        activity.push(['首段输出平均用时', duration(x.firstMs / x.firstCount)])
+      if (speed) activity.push(['上轮输出速度（TPS）', speed])
+      if (total != null) {
+        if (hit) usage.push(['缓存命中', hit])
+        if (cached != null && input >= cached + written) {
+          usage.push(
+            ['未缓存输入', exact(input - cached - written)],
+            ['缓存读取', exact(cached)],
+          )
+          if (written) usage.push(['缓存写入', exact(written)])
+        } else usage.push(['输入', exact(input)])
+        usage.push(['输出', exact(output)])
+      }
+      return h(
+        React.Fragment,
+        null,
+        h(StatPill, {
+          kind: 'activity',
+          title: '会话统计',
+          value: counts,
+          icon: svg(
+            path('M3 11a5.5 5.5 0 1 1 8 0M7 7.5l3-3M2 7h1M7 2v1M11 7h1'),
+          ),
+          label:
+            [x.active && (x.question ? '等待你回答' : '运行中'), counts, speed]
+              .filter(Boolean)
+              .join('  ·  ') || '— 轮',
+          rows: activity,
+          note: speed
+            ? '按上轮输出量除以整轮耗时估算，包含工具调用和等待。'
+            : !counts
+              ? unavailable
+              : null,
+        }),
+        h(StatPill, {
+          kind: 'usage',
+          title: 'Token 用量',
+          value: total != null ? exact(total) : '—',
+          icon: svg(
+            h('ellipse', { cx: 7, cy: 3.5, rx: 5, ry: 2 }),
+            path('M2 3.5v7c0 2.7 10 2.7 10 0v-7M2 7c0 2.7 10 2.7 10 0'),
+          ),
+          label:
+            total == null
+              ? '— tok'
+              : compact(total) + ' tok' + (hit ? '  ·  缓存命中 ' + hit : ''),
+          rows: usage,
+          note: total == null ? unavailable : null,
+        }),
+        h(StatPill, {
+          kind: 'context',
+          title: '上下文已用',
+          label: percent,
+          ratio,
+          hint:
+            labels[provider] +
+            ' · 上下文已用 ' +
+            (known ? (estimated ? '≈' : '') + used + ' / ' + capacity : '—'),
+          icon: svg(
+            h('circle', {
+              cx: 7,
+              cy: 7,
+              r: 5.5,
+              strokeWidth: 2,
+              stroke: 'var(--dsw-alias-border-l3,#8892a552)',
+            }),
+            ratio > 0 &&
+              h('circle', {
+                cx: 7,
+                cy: 7,
+                r: 5.5,
+                strokeWidth: 2,
+                pathLength: 100,
+                strokeDasharray: Math.min(100, ratio * 100) + ' 100',
+                transform: 'rotate(-90 7 7)',
+              }),
+          ),
+          value: known
+            ? percent +
+              '　' +
+              (estimated ? '~' : '') +
+              compact(used) +
+              ' / ' +
+              compact(capacity)
+            : '—',
+          rows: known
+            ? [
+                ['已用', exact(used), '#5296eb'],
+                ['剩余', exact(Math.max(0, capacity - used)), '#adb3bc'],
+                ['窗口容量', exact(capacity)],
+              ]
+            : [],
+          note: known
+            ? estimated
+              ? '根据 Claude 最近一条消息估算。'
+              : null
+            : x.error || x.loading
+              ? unavailable
+              : 'CLI 尚未上报完整的上下文用量和窗口容量。',
+        }),
+      )
+    }
     function NativeDock({ provider, sessionId, chat }) {
       const [detail, showDetail] = React.useState(null)
       const data = useStats(provider, sessionId)
       const [all, toggle] = React.useState(false)
       const x = data || {}
       const name = labels[provider]
-      const total = x.input == null ? null : x.input + x.output
-      const pct = (a, b) => ((100 * a) / b).toFixed(1).replace(/\.0$/, '') + '%'
       const item = (text, title) =>
         h('span', { title, style: { whiteSpace: 'nowrap' } }, text)
-      const css =
-        '[data-composer-dock]:has([data-native-meter]) :is([data-composer-stat="activity"],[data-composer-stat="usage"],span[style*="--dsh-context-"]){display:none!important}'
       return h(
         'span',
         {
@@ -1077,13 +1369,15 @@ window.__ModuleLoader__.load({
             display: 'inline-flex',
             alignItems: 'center',
             minWidth: 0,
-            gap: 12,
-            fontSize: 12,
+            gap: 8,
+            fontSize: 'calc(var(--dsh-content-font-size-secondary,13px) - 1px)',
+            lineHeight:
+              'calc(20px + var(--dsh-content-font-delta-secondary,0px))',
             color: 'var(--dsw-alias-label-secondary)',
             fontVariantNumeric: 'tabular-nums',
           },
         },
-        !all && h('style', null, css),
+        !all && h('style', null, dockStyles),
         detail &&
           h(
             InlineRun,
@@ -1120,6 +1414,7 @@ window.__ModuleLoader__.load({
           (all ? 'DSH 总计' : name) + ' ⇄',
         ),
         !all &&
+          ((x.agents && x.agentAnchor) || x.steering) &&
           h(
             'span',
             {
@@ -1202,51 +1497,9 @@ window.__ModuleLoader__.load({
                           ? '消息已优先发给 Claude，当前工具可能需要先收尾。收到模型请求回执后将显示“已带入请求”'
                           : '原生 Agent 的接收状态，已接收不代表操作已完成',
                     ),
-                  (x.active || x.turns != null || x.tools != null) &&
-                    item(
-                      [
-                        x.active ? (x.question ? '等待你回答' : '运行中') : '',
-                        x.turns != null ? x.turns + ' 轮' : '',
-                        x.tools != null ? x.tools + ' 次工具调用' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · '),
-                      '本插件升级后记录的已结束轮次与工具调用次数',
-                    ),
-                  x.speed != null &&
-                    item(
-                      '≈ ' + x.speed + ' tok/s',
-                      '上一轮输出 Token ÷ 整轮耗时，含工具执行',
-                    ),
-                  item(
-                    total == null
-                      ? x.loading
-                        ? '读取用量中…'
-                        : '用量未上报'
-                      : compact(total) + ' tok',
-                    total == null
-                      ? '等待 CLI 返回统计'
-                      : '原生会话累计输入 ' +
-                          x.input +
-                          '，输出 ' +
-                          x.output +
-                          '，总计 ' +
-                          total,
-                  ),
-                  x.cached != null &&
-                    x.input > 0 &&
-                    item(
-                      '缓存命中 ' + pct(x.cached, x.input),
-                      '缓存读取 ' + x.cached + ' / 输入 ' + x.input,
-                    ),
-                  item(
-                    x.window ? '上下文 ' + pct(x.used, x.window) : '上下文 —',
-                    x.window
-                      ? '已用 ' + x.used + ' / ' + x.window
-                      : '缺少 CLI 上报的上下文用量或容量',
-                  ),
                 ),
           ),
+        !all && h(NativeStats, { provider, x: data || { loading: true } }),
       )
     }
     function Speed({ sessionId, model, provider, locked, reportFailure }) {
@@ -1442,17 +1695,47 @@ window.__ModuleLoader__.load({
         locked ||
         state.status === 'selecting' ||
         state.status === 'loading'
-      const style = {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 3,
-        height: 28,
-        color: 'var(--dsw-alias-label-secondary)',
-        fontSize: 13,
-        position: 'relative',
-        whiteSpace: 'nowrap',
-        padding: '0 5px',
-        borderRadius: 7,
+      const { button, panel } = useDockPopover()
+      React.useLayoutEffect(() => {
+        // Native popover opening focuses the checked item before the first arrow key.
+        for (const option of panel.current.querySelectorAll('[aria-checked]'))
+          option.autofocus = option.getAttribute('aria-checked') === 'true'
+        if (disabled && panel.current.matches(':popover-open'))
+          panel.current.hidePopover()
+      }, [current, disabled])
+      const focusOption = (direction) => {
+        const menu = panel.current
+        const options = Array.from(menu.querySelectorAll('button'))
+        const index = options.indexOf(document.activeElement)
+        const target =
+          direction === 'Home'
+            ? options[0]
+            : direction === 'End'
+              ? options.at(-1)
+              : index === -1
+                ? menu.querySelector('[aria-checked=true]')
+                : options[
+                    (index +
+                      (direction === 'ArrowDown' ? 1 : -1) +
+                      options.length) %
+                      options.length
+                  ]
+        target?.focus({ preventScroll: true })
+        if (menu.scrollHeight > menu.clientHeight)
+          target?.scrollIntoView({ block: 'nearest' })
+      }
+      const handleKey = (event) => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (!panel.current.matches(':popover-open')) button.current.click()
+        else focusOption(event.key)
+      }
+      const pick = (id) => {
+        panel.current.hidePopover()
+        button.current.focus({ preventScroll: true })
+        if (id === 'refresh') choose(current, true)
+        else if (id !== current) choose(id)
       }
       const svg = (paths, size) =>
         h(
@@ -1472,51 +1755,94 @@ window.__ModuleLoader__.load({
         )
       return h(
         'span',
-        { style, title: error || '切换 Agent，右侧选择模型' },
-        svg(
-          'M12 3v3M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM8 11v2m8-2v2m-6 3h4',
-          16,
+        { style: { display: 'inline-flex', alignItems: 'center' } },
+        h(
+          'style',
+          null,
+          popupStyles +
+            `
+          .na-switch{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;height:28px;
+            font:inherit;font-size:13px;color:var(--dsw-alias-label-secondary,#566273);
+            padding:0 5px;border-radius:7px;cursor:pointer;background:none;border:none}
+          .na-switch:disabled{cursor:default}
+          .na-switch:enabled:hover,.na-switch[aria-expanded=true],.na-options button:hover,.na-options button:focus-visible{
+            background:var(--dsw-alias-interactive-bg-hover,#8892a51c)}
+          .na-popup.na-options{--width:172px;padding:5px;font-size:14px;line-height:20px;
+            color:var(--dsw-alias-label-primary,#172232)}
+          .na-options button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 9px;font:inherit;
+            border:none;border-radius:var(--dsw-radius-sm,7px);color:inherit;background:none;cursor:pointer;white-space:nowrap}
+          .na-options button[aria-checked=true]{color:var(--dsw-alias-accent-primary,#3866df);font-weight:500;background:var(--dsw-alias-interactive-bg-hover,#3866df12)}
+          .na-options button:focus-visible{outline:1px solid var(--dsw-alias-accent-primary,#3866df);outline-offset:-1px}
+          .na-options button[role=menuitem]{font-size:13px;color:var(--dsw-alias-label-secondary,#566273)}
+          .na-options [role=separator]{height:1px;margin:4px 6px;background:var(--dsw-alias-border-l2,#8892a52a)}
+          .na-options svg{flex:none}
+        `,
         ),
         h(
-          'span',
-          { 'aria-live': 'polite' },
-          busy ? '读取中…' : labels[current],
-        ),
-        svg('m6 9 6 6 6-6', 12),
-        h(
-          'select',
+          'button',
           {
-            'aria-label': '切换 Agent',
-            value: current,
+            ref: button,
+            type: 'button',
+            className: 'na-switch',
+            title: error || '切换 Agent，右侧选择模型',
+            'aria-label': '切换 Agent，当前 ' + labels[current],
+            'aria-haspopup': 'menu',
+            'aria-expanded': false,
             disabled,
-            style: {
-              position: 'absolute',
-              inset: 0,
-              opacity: 0,
-              width: '100%',
-              height: '100%',
-              cursor: disabled ? 'wait' : 'pointer',
+            onKeyDown: handleKey,
+          },
+          svg(
+            'M12 3v3M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM8 11v2m8-2v2m-6 3h4',
+            16,
+          ),
+          h(
+            'span',
+            { 'aria-live': 'polite' },
+            busy ? '读取中…' : labels[current],
+          ),
+          svg('m6 9 6 6 6-6', 12),
+        ),
+        h(
+          'div',
+          {
+            ref: panel,
+            role: 'menu',
+            popover: 'auto',
+            className: 'na-popup na-options',
+            'aria-label': '切换 Agent',
+            onKeyDown: (event) => {
+              if (event.key === 'Tab') panel.current.hidePopover()
+              else handleKey(event)
             },
-            onChange: (e) => {
-              const value = e.target.value
-              if (value === 'refresh') choose(current, true)
-              else choose(value)
-            },
-            onFocus: (e) =>
-              (e.currentTarget.parentNode.style.outline =
-                '1px solid var(--dsw-alias-border-l3)'),
-            onBlur: (e) => (e.currentTarget.parentNode.style.outline = ''),
           },
           ...Object.entries(labels).map(([id, name]) =>
             h(
-              'option',
-              { key: id, value: id },
+              'button',
+              {
+                key: id,
+                type: 'button',
+                role: 'menuitemradio',
+                'aria-checked': id === current,
+                tabIndex: -1,
+                onClick: () => pick(id),
+              },
+              svg(id === current ? 'm4 12 5 5L20 6' : 'M0 0', 14),
               id === 'dsh' ? 'DSH（默认）' : name,
             ),
           ),
-          current !== 'dsh'
-            ? h('option', { value: 'refresh' }, '重新读取模型')
-            : null,
+          current !== 'dsh' && h('div', { role: 'separator' }),
+          current !== 'dsh' &&
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'menuitem',
+                tabIndex: -1,
+                onClick: () => pick('refresh'),
+              },
+              svg('M20 10a8 8 0 1 0 0 5M20 4v6h-6', 14),
+              '重新读取模型',
+            ),
         ),
         error
           ? h(
